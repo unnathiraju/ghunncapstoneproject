@@ -1,0 +1,20 @@
+{
+  "servers":{
+ 
+    "Atlassian-MCP": {
+      "command": "uvx",
+      "args": [
+        "--python",
+        "3.14",
+        "mcp-atlassian"
+      ],
+ 
+      "env": {
+         "JIRA_URL": "https://unnathiraju2508.atlassian.net/",
+        "JIRA_USERNAME": "unnathiraju2508@gmail.com",
+        "JIRA_API_TOKEN": "ATATT3xFfGF0xMDbbdzeLIzfqSNiU_ZjSOGhSYqBvhVwCb3n5yDv1fmE71MGaP4XlLgKIVNN4r1sLc032QmOBDDJ9MKujn94TUAore8qjE6VsFRn2v0Cks4kwL-an85-TMti8kUCFUgyG91WwMuamDGvb9mO5NPpUkyUcfprVfVwr33xS204nJ8=FCABC10B"
+          }
+    },
+           
+  }
+}
