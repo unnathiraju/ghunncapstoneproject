@@ -126,6 +126,9 @@ const createApp = (storage = createStorage()) => {
     "save-status",
     "load-error",
     "retry-load",
+    "history-filter",
+    "transaction-filter",
+    "filtered-empty-state",
     "amount-error",
     "type-error",
     "date-error",
@@ -158,6 +161,7 @@ const createApp = (storage = createStorage()) => {
       formatTransactionDate,
       isValidTransactionDate,
       validateTransaction,
+      filterTransactionsByType,
       transactionRepository
     };`,
     context,
@@ -187,6 +191,9 @@ test("integration: index.html exposes every required app control and local asset
     "save-status",
     "load-error",
     "retry-load",
+    "history-filter",
+    "transaction-filter",
+    "filtered-empty-state",
     "amount-error",
     "type-error",
     "date-error",
@@ -461,4 +468,219 @@ test("integration: unsafe legacy value blocks migration without altering source 
   assert.equal(storage.values.has("transactions"), false);
   assert.equal(storage.values.get("expenses"), expenses);
   assert.equal(storage.values.get("budget"), "800");
+});
+
+const seedEnvelope = (transactions) =>
+  JSON.stringify({ schemaVersion: 1, transactions });
+
+test("integration: history filter markup offers exactly All, Income, Expenses with All first", () => {
+  const selectMatch = htmlSource.match(
+    /<select\b[^>]*id="transaction-filter"[\s\S]*?<\/select>/,
+  );
+  assert.ok(selectMatch, "missing #transaction-filter select");
+  const optionValues = [...selectMatch[0].matchAll(/<option\s+value="([^"]*)"/g)].map(
+    (match) => match[1],
+  );
+  assert.deepEqual(optionValues, ["all", "income", "expenses"]);
+  assert.match(htmlSource, /<label\b[^>]*for="transaction-filter"/);
+  assert.match(
+    htmlSource,
+    /<p\b[^>]*id="filtered-empty-state"[^>]*hidden[^>]*>No transactions match this filter\.<\/p>/,
+  );
+});
+
+test("unit: filterTransactionsByType maps tokens, preserves order, and never mutates", () => {
+  const { context } = createApp();
+  const { filterTransactionsByType } = context.__appTest;
+  const transactions = [
+    { id: "t1", type: "Expense", amountInPaise: 100 },
+    { id: "t2", type: "Money Received", amountInPaise: 200 },
+    { id: "t3", type: "Expense", amountInPaise: 300 },
+    { id: "t4", type: "Money Received", amountInPaise: 400 },
+  ];
+  const snapshot = JSON.parse(JSON.stringify(transactions));
+  const idsOf = (list) => list.map(({ id }) => id);
+
+  assert.deepEqual(idsOf(filterTransactionsByType(transactions, "income")), [
+    "t2",
+    "t4",
+  ]);
+  assert.equal(
+    filterTransactionsByType(transactions, "income").every(
+      ({ type }) => type === "Money Received",
+    ),
+    true,
+  );
+  assert.deepEqual(idsOf(filterTransactionsByType(transactions, "expenses")), [
+    "t1",
+    "t3",
+  ]);
+  assert.equal(
+    filterTransactionsByType(transactions, "expenses").every(
+      ({ type }) => type === "Expense",
+    ),
+    true,
+  );
+  assert.deepEqual(idsOf(filterTransactionsByType(transactions, "all")), [
+    "t1",
+    "t2",
+    "t3",
+    "t4",
+  ]);
+  assert.deepEqual(idsOf(filterTransactionsByType(transactions, "bogus")), [
+    "t1",
+    "t2",
+    "t3",
+    "t4",
+  ]);
+  assert.deepEqual(idsOf(filterTransactionsByType(transactions, "")), [
+    "t1",
+    "t2",
+    "t3",
+    "t4",
+  ]);
+  // CR-001: tampered prototype-key tokens must fall back to "show all" (AD-02).
+  assert.deepEqual(idsOf(filterTransactionsByType(transactions, "constructor")), [
+    "t1",
+    "t2",
+    "t3",
+    "t4",
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(transactions)), snapshot);
+});
+
+test("integration: filter selections render only matching items, keep balance, and never write storage", () => {
+  const storage = createStorage({
+    transactions: seedEnvelope([
+      { id: "t1", type: "Expense", amountInPaise: 1234, date: "2026-10-14", note: "Lunch" },
+      { id: "t2", type: "Money Received", amountInPaise: 10050, date: "2026-10-15", note: "Pocket money" },
+      { id: "t3", type: "Expense", amountInPaise: 500, date: "2026-10-16", note: "Snacks" },
+    ]),
+  });
+  const { elements } = createApp(storage);
+  const filter = elements["transaction-filter"];
+  const storedBefore = storage.values.get("transactions");
+  const balanceBefore = elements["balance-amount"].textContent;
+
+  assert.equal(balanceBefore, "₹183.16");
+  let history = collectText(elements["transaction-history"]);
+  assert.equal(history.includes("Lunch"), true);
+  assert.equal(history.includes("Pocket money"), true);
+
+  filter.value = "income";
+  filter.dispatch("change");
+  history = collectText(elements["transaction-history"]);
+  assert.equal(history.includes("Pocket money"), true);
+  assert.equal(history.includes("Lunch"), false);
+  assert.equal(history.includes("Snacks"), false);
+  assert.equal(elements["balance-amount"].textContent, balanceBefore);
+  assert.equal(elements["empty-state"].hidden, true);
+  assert.equal(elements["filtered-empty-state"].hidden, true);
+
+  filter.value = "expenses";
+  filter.dispatch("change");
+  history = collectText(elements["transaction-history"]);
+  assert.equal(history.includes("Lunch"), true);
+  assert.equal(history.includes("Snacks"), true);
+  assert.equal(history.includes("Pocket money"), false);
+  assert.equal(elements["balance-amount"].textContent, balanceBefore);
+
+  filter.value = "all";
+  filter.dispatch("change");
+  const list = elements["transaction-history"].children[0];
+  assert.equal(list.children.length, 3);
+  assert.deepEqual(
+    list.children.map((item) => collectText(item).includes("Lunch")),
+    [true, false, false],
+  );
+  assert.equal(collectText(list.children[1]).includes("Pocket money"), true);
+  assert.equal(collectText(list.children[2]).includes("Snacks"), true);
+  assert.equal(elements["balance-amount"].textContent, balanceBefore);
+  assert.equal(storage.values.get("transactions"), storedBefore);
+});
+
+test("integration: filter with zero matches shows the filtered-empty message and no items", () => {
+  const storage = createStorage({
+    transactions: seedEnvelope([
+      { id: "t1", type: "Expense", amountInPaise: 1234, date: "2026-10-14" },
+    ]),
+  });
+  const { elements } = createApp(storage);
+  const filter = elements["transaction-filter"];
+
+  filter.value = "income";
+  filter.dispatch("change");
+
+  assert.equal(elements["filtered-empty-state"].hidden, false);
+  assert.equal(elements["empty-state"].hidden, true);
+  assert.equal(elements["transaction-history"].children[0].children.length, 0);
+});
+
+test("integration: truly empty history keeps the existing empty state, not the filtered message", () => {
+  const { elements } = createApp(createStorage());
+
+  assert.equal(elements["empty-state"].hidden, false);
+  assert.equal(elements["filtered-empty-state"].hidden, true);
+});
+
+test("integration: adding a non-matching transaction keeps the filter and hides the new item", () => {
+  const storage = createStorage({
+    transactions: seedEnvelope([
+      { id: "t1", type: "Money Received", amountInPaise: 10050, date: "2026-10-14", note: "Pocket money" },
+    ]),
+  });
+  const { elements } = createApp(storage);
+  const filter = elements["transaction-filter"];
+
+  filter.value = "income";
+  filter.dispatch("change");
+
+  elements["transaction-amount"].value = "12.34";
+  elements["transaction-type"].value = "Expense";
+  elements["transaction-date"].value = "2026-10-15";
+  elements["transaction-note"].value = "Lunch";
+  elements["transaction-form"].dispatch("submit");
+
+  assert.equal(elements["save-status"].textContent, "Transaction added.");
+  assert.equal(filter.value, "income");
+  assert.equal(transactionsFrom(storage).length, 2);
+  assert.equal(elements["balance-amount"].textContent, "₹188.16");
+  const history = collectText(elements["transaction-history"]);
+  assert.equal(history.includes("Pocket money"), true);
+  assert.equal(history.includes("Lunch"), false);
+});
+
+test("integration: corrupt storage startup hides and disables the filter beside the error UI", () => {
+  const storage = createStorage({ transactions: "{bad json" });
+  const { elements } = createApp(storage);
+
+  assert.notEqual(elements["load-error"].textContent, "");
+  assert.equal(elements["retry-load"].className.includes("hide"), false);
+  assert.equal(elements["history-filter"].className.includes("hide"), true);
+  assert.equal(elements["transaction-filter"].disabled, true);
+});
+
+test("integration: load failure guards filter changes; retry restores the filter keeping selection", () => {
+  const options = { failReads: true };
+  const storage = createStorage({}, options);
+  const { elements } = createApp(storage);
+  const filter = elements["transaction-filter"];
+
+  assert.notEqual(elements["load-error"].textContent, "");
+  assert.equal(elements["history-filter"].className.includes("hide"), true);
+  assert.equal(filter.disabled, true);
+
+  filter.value = "income";
+  filter.dispatch("change");
+  assert.equal(elements["balance-amount"].hidden, true);
+
+  options.failReads = false;
+  elements["retry-load"].dispatch("click");
+
+  assert.equal(elements["load-error"].className.includes("hide"), true);
+  assert.equal(elements["history-filter"].className.includes("hide"), false);
+  assert.equal(filter.disabled, false);
+  assert.equal(filter.value, "income");
+  assert.equal(elements["balance-amount"].textContent, "₹100.00");
+  assert.equal(elements["save-transaction"].disabled, false);
 });

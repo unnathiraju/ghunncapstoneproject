@@ -122,6 +122,10 @@ h2 {
   opacity: 0.6;
 }
 
+#history-filter {
+  margin-bottom: 1rem;
+}
+
 #empty-state {
   margin: 0;
   color: #5c6678;
