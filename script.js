@@ -1,7 +1,20 @@
 const TRANSACTION_STORAGE_KEY = "transactions";
 const TRANSACTION_SCHEMA_VERSION = 1;
 const TRANSACTION_TYPES = ["Expense", "Money Received"];
+const FILTER_TYPE_MAP = {
+  income: "Money Received",
+  expenses: "Expense",
+};
 const AMOUNT_PATTERN = /^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/;
+
+const filterTransactionsByType = (transactionList, filterValue) => {
+  const matchingType = Object.hasOwn(FILTER_TYPE_MAP, filterValue)
+    ? FILTER_TYPE_MAP[filterValue]
+    : undefined;
+  return matchingType
+    ? transactionList.filter((transaction) => transaction.type === matchingType)
+    : transactionList;
+};
 
 const parseAmountToPaise = (value) => {
   const normalizedValue = String(value).trim();
@@ -275,6 +288,9 @@ const formError = document.getElementById("form-error");
 const saveStatus = document.getElementById("save-status");
 const loadError = document.getElementById("load-error");
 const retryLoadButton = document.getElementById("retry-load");
+const historyFilter = document.getElementById("history-filter");
+const transactionFilter = document.getElementById("transaction-filter");
+const filteredEmptyState = document.getElementById("filtered-empty-state");
 const fieldErrorElements = {
   amount: document.getElementById("amount-error"),
   type: document.getElementById("type-error"),
@@ -384,17 +400,24 @@ const createTransactionElement = (transaction) => {
   return item;
 };
 
-const renderTransactions = (nextTransactions, balanceInPaise) => {
+const renderTransactions = (allTransactions, balanceInPaise) => {
+  // allTransactions is always the FULL in-memory list; filtering is view-only.
+  const visibleTransactions = filterTransactionsByType(
+    allTransactions,
+    transactionFilter.value,
+  );
   const list = document.createElement("div");
   list.className = "transaction-list";
-  nextTransactions.forEach((transaction) => {
+  visibleTransactions.forEach((transaction) => {
     list.append(createTransactionElement(transaction));
   });
 
   transactionHistory.replaceChildren(list);
   balanceAmount.textContent = formatINR(balanceInPaise);
   balanceAmount.hidden = false;
-  emptyState.hidden = nextTransactions.length !== 0;
+  emptyState.hidden = allTransactions.length !== 0;
+  filteredEmptyState.hidden =
+    allTransactions.length === 0 || visibleTransactions.length !== 0;
 };
 
 const renderLoadFailure = (error) => {
@@ -403,6 +426,8 @@ const renderLoadFailure = (error) => {
   balanceAmount.hidden = true;
   emptyState.hidden = true;
   transactionHistory.replaceChildren();
+  showElement(historyFilter, false);
+  transactionFilter.disabled = true;
   loadError.textContent =
     error instanceof Error
       ? `${error.message} No empty history is being shown.`
@@ -427,6 +452,8 @@ const loadTransactions = () => {
     saveButton.disabled = false;
     showElement(loadError, false);
     showElement(retryLoadButton, false);
+    showElement(historyFilter, true);
+    transactionFilter.disabled = false;
   } catch (error) {
     renderLoadFailure(error);
   } finally {
@@ -520,6 +547,16 @@ if (transactionForm) {
       isSaving = false;
       saveButton.disabled = !repositoryReady;
     }
+  });
+}
+
+if (transactionFilter) {
+  transactionFilter.addEventListener("change", () => {
+    if (!repositoryReady || isLoading) {
+      return;
+    }
+
+    renderTransactions(transactions, calculateAvailableBalance(transactions));
   });
 }
 
